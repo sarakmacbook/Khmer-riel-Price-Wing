@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { loadTicks, seedHistoryIfEmpty, storeBackend, type Tick } from '@/lib/history-store';
+import { dayKey } from '@/lib/store/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -49,11 +50,10 @@ export async function GET(req: NextRequest) {
       // Intra-day points for the day view
       points = chronological.map(toPoint);
     } else {
-      // Daily snapshot: 1 snapshot per calendar day (last record of that day)
+      // Daily snapshot: 1 snapshot per Cambodia calendar day (last record of that day)
       const dailyMap = new Map<string, Tick>();
       for (const r of chronological) {
-        const dayKey = new Date(r.timestamp).toISOString().slice(0, 10);
-        dailyMap.set(dayKey, r);
+        dailyMap.set(dayKey(new Date(r.timestamp).getTime()), r);
       }
       points = Array.from(dailyMap.values()).map(toPoint);
     }

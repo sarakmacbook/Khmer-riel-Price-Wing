@@ -21,6 +21,30 @@ const RANGES: { key: Range; label: string }[] = [
   { key: "all", label: "All" },
 ];
 
+/** Snapshot date and time, in the viewer's local timezone. */
+function formatDateTime(value: string, withYear: boolean) {
+  const d = new Date(value);
+  return {
+    date: d.toLocaleDateString([], {
+      month: "short",
+      day: "numeric",
+      ...(withYear && { year: "numeric" }),
+    }),
+    time: d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+  };
+}
+
+/** X-axis label with the date on the first line and the time under it. */
+function DateTimeTick({ x, y, payload, textAnchor, className, withYear }: any) {
+  const { date, time } = formatDateTime(payload.value, withYear);
+  return (
+    <text x={x} y={y} textAnchor={textAnchor} className={className} fontSize={11} fill="#64748b">
+      <tspan x={x} dy="0.71em">{date}</tspan>
+      <tspan x={x} dy="1.25em">{time}</tspan>
+    </text>
+  );
+}
+
 /**
  * Self-contained price-history chart.
  * Owns its range/metric state and data fetching, and is loaded lazily from
@@ -28,7 +52,7 @@ const RANGES: { key: Range; label: string }[] = [
  * which keeps the initial JS payload small on Vercel.
  */
 export default function PriceHistoryChart() {
-  const [range, setRange] = useState<Range>("day");
+  const [range, setRange] = useState<Range>("month");
   const [chartMetric, setChartMetric] = useState<"bid" | "ask">("bid");
   const [history, setHistory] = useState<any[]>([]);
 
@@ -48,13 +72,13 @@ export default function PriceHistoryChart() {
     return () => clearInterval(historyInterval);
   }, [range]);
 
+  const withYear = range === "year" || range === "all";
+
+  // Recharts measures this string to space the ticks, so return the wider line.
   const fmtTick = (value: any) => {
     if (!value) return "";
-    const d = new Date(value as string);
-    if (range === "day") return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    if (range === "week" || range === "month")
-      return d.toLocaleDateString([], { month: "short", day: "numeric" });
-    return d.toLocaleDateString([], { month: "short", year: "2-digit" });
+    const { date, time } = formatDateTime(value, withYear);
+    return date.length > time.length ? date : time;
   };
 
   return (
@@ -132,7 +156,8 @@ export default function PriceHistoryChart() {
               <XAxis
                 dataKey="timestamp"
                 tickFormatter={fmtTick}
-                tick={{ fontSize: 11, fill: "#64748b" }}
+                tick={(props: any) => <DateTimeTick {...props} withYear={withYear} />}
+                height={40}
                 axisLine={false}
                 tickLine={false}
                 minTickGap={40}
@@ -159,14 +184,8 @@ export default function PriceHistoryChart() {
                 ]}
                 labelFormatter={(value) => {
                   if (!value) return "";
-                  const d = new Date(value as string);
-                  return range === "day"
-                    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-                    : d.toLocaleDateString([], {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                      });
+                  const { date, time } = formatDateTime(value as string, true);
+                  return `${date} · ${time}`;
                 }}
               />
               <Area
