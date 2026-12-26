@@ -36,6 +36,34 @@ export const CUSTOM_MESSAGE_MAX = 1200;
  */
 export const CUSTOM_MESSAGE_PLACEHOLDERS = ['{bid}', '{ask}', '{diff}', '{arrow}', '{time}', '{link}'] as const;
 
+/**
+ * Telegram shows message timestamps in the recipient's local timezone. Format
+ * the text with the same timezone instead of printing the server's UTC time,
+ * which otherwise makes a message look several hours late in Cambodia.
+ */
+export const ALERT_TIME_ZONE = process.env.ALERT_TIME_ZONE || 'Asia/Phnom_Penh';
+
+export function formatAlertTime(value: string | number | Date = new Date()): string {
+  const date = value instanceof Date ? new Date(value.getTime()) : new Date(value);
+  const validDate = Number.isNaN(date.getTime()) ? new Date() : date;
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: ALERT_TIME_ZONE,
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+      timeZoneName: 'short',
+    }).format(validDate);
+  } catch {
+    // An invalid custom timezone should not prevent an alert being delivered.
+    return validDate.toUTCString();
+  }
+}
+
 /** Validate/clean the fields coming from the dashboard form. Throws on bad input. */
 export function normalizeAlertInput(body: Record<string, unknown>): {
   webhookUrl: string | null;
@@ -149,6 +177,8 @@ export interface AlertMessageInput {
   quote: WingBankQuote;
   /** User template from the alert, or null for the default layout. */
   customMessage?: string | null;
+  /** Override the displayed time for a test preview; defaults to the quote time. */
+  at?: string | number | Date;
 }
 
 /**
@@ -158,8 +188,9 @@ export interface AlertMessageInput {
  *   {bid} {ask} {rate} {diff} {arrow} {time} {link} replaced by live values.
  * - No custom message: the standard WingRate rate-update layout.
  */
-export function renderAlertMessage({ prev, quote, customMessage }: AlertMessageInput): string {
+export function renderAlertMessage({ prev, quote, customMessage, at }: AlertMessageInput): string {
   const siteUrl = process.env.SITE_URL || process.env.NEXT_PUBLIC_SITE_URL;
+  const alertTime = formatAlertTime(at ?? quote.fetchedAt);
   const diff = prev ? quote.bid - prev.bid : 0;
   const arrow = diff > 0 ? '🟢 ↗' : diff < 0 ? '🔴 ↘' : '⚪ ➔';
   const signed = `${diff >= 0 ? '+' : ''}${diff}`;
@@ -173,7 +204,7 @@ export function renderAlertMessage({ prev, quote, customMessage }: AlertMessageI
       .replace(/\{rate\}/gi, quote.bid.toLocaleString())
       .replace(/\{diff\}/gi, signed)
       .replace(/\{arrow\}/gi, arrow)
-      .replace(/\{time\}/gi, new Date().toUTCString())
+      .replace(/\{time\}/gi, alertTime)
       .replace(/\{link\}/gi, linkHtml);
   }
 
@@ -182,7 +213,7 @@ export function renderAlertMessage({ prev, quote, customMessage }: AlertMessageI
     `• <b>Bank Buys (Bid):</b> ${quote.bid.toLocaleString()} KHR` +
     (prev ? ` (${arrow} ${signed})` : '') +
     `\n• <b>Bank Sells (Ask):</b> ${quote.ask.toLocaleString()} KHR\n` +
-    `• <b>Time:</b> ${new Date().toUTCString()}` +
+    `• <b>Time:</b> ${alertTime}` +
     (siteUrl ? `\n\n${linkHtml}` : '')
   );
 }
