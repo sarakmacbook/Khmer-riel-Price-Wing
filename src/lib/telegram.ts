@@ -231,7 +231,9 @@ export async function sendTelegramMessage(
     text,
     parse_mode: 'HTML',
     link_preview_options: { is_disabled: options.linkPreview !== false },
-    ...(options.silent ? { disable_notification: true } : {}),
+    // Alerts must ping by default. Send the flag explicitly so a custom relay
+    // or an inherited webhook setting cannot silently mute price changes.
+    disable_notification: options.silent === true,
     ...(options.keyboard ? { reply_markup: replyMarkup(options.keyboard) } : {}),
   });
 
@@ -490,7 +492,7 @@ export async function sendTelegramWebhookAlert(params: SendTelegramAlertParams):
 
     // A Telegram Bot API URL used as the webhook (…/bot<token>/sendMessage)
     if (parsed.hostname === 'api.telegram.org' || parsed.hostname.endsWith('.api.telegram.org')) {
-      const body: Record<string, unknown> = { text, parse_mode: 'HTML' };
+      const body: Record<string, unknown> = { text, parse_mode: 'HTML', disable_notification: false };
       const chat = normalizeChatId(chatId) || parsed.searchParams.get('chat_id') || '';
       if (chat) body.chat_id = chat;
 
@@ -504,6 +506,7 @@ export async function sendTelegramWebhookAlert(params: SendTelegramAlertParams):
       message: text,
       content: text,
       chat_id: normalizeChatId(chatId) || null,
+      disable_notification: false,
       timestamp: new Date().toISOString(),
     });
     return res.ok ? { success: true } : { success: false, error: describeFailure(res, 'Webhook error') };

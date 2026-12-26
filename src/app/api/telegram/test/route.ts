@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sendTelegramWebhookAlert, isUsableSecret, normalizeChatId } from '@/lib/telegram';
 import { getStoreOrMemory } from '@/lib/store';
-import { effectiveBotToken, getWebAlert, renderAlertMessage } from '@/lib/alerts';
+import { effectiveBotToken, formatAlertTime, getWebAlert, renderAlertMessage } from '@/lib/alerts';
 import { fetchWingBankQuote } from '@/lib/scraper';
 import { getLatestTick } from '@/lib/history-store';
 
@@ -84,11 +84,17 @@ export async function POST(req: NextRequest) {
     const prevTick = await getLatestTick().catch(() => null);
     const prev = prevTick ? { bid: Number(prevTick.bid), ask: Number(prevTick.ask) } : null;
 
-    const now = new Date().toLocaleTimeString();
+    const testTime = new Date();
+    const now = formatAlertTime(testTime);
     const testMessage =
       `🔔 <b>WingRate Test Alert</b> (${now})\n\n` +
       `✅ <i>Connection OK — this is a preview of your alert message:</i>\n\n` +
-      renderAlertMessage({ prev, quote, customMessage: formCustomMessage || stored?.customMessage || null });
+      renderAlertMessage({
+        prev,
+        quote,
+        customMessage: formCustomMessage || stored?.customMessage || null,
+        at: testTime,
+      });
 
     const result = await sendTelegramWebhookAlert({
       webhookUrl,

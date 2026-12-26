@@ -71,11 +71,12 @@ async function startFakeTelegram(): Promise<FakeTelegram> {
 // server BEFORE the modules under test are loaded (hence the lazy import).
 let telegram: FakeTelegram;
 let notifyRateChange!: typeof import('@/lib/alerts').notifyRateChange;
+let renderAlertMessage!: typeof import('@/lib/alerts').renderAlertMessage;
 
 before(async () => {
   telegram = await startFakeTelegram();
   process.env.TELEGRAM_API_URL = telegram.url;
-  ({ notifyRateChange } = await import('@/lib/alerts'));
+  ({ notifyRateChange, renderAlertMessage } = await import('@/lib/alerts'));
 });
 after(async () => {
   await telegram?.close();
@@ -145,6 +146,36 @@ describe('notifyRateChange', () => {
     assert.match(telegram.calls[0].path, /\/bottok\/sendMessage$/);
     assert.equal(telegram.calls[0].body.chat_id, '123');
     assert.match(String(telegram.calls[0].body.text), /4,055/);
+    assert.equal(telegram.calls[0].body.disable_notification, false, 'price alerts must ping, not be silent');
+  });
+
+  it('keeps webhook-delivered price alerts audible', async () => {
+    telegram.calls.length = 0;
+    telegram.reply(okReply);
+    const store = await storeWithAlert();
+    const [alert] = await store.listAlerts();
+    await store.saveAlert({
+      ...alert,
+      chatId: null,
+      botToken: null,
+      webhookUrl: `${telegram.url}/relay`,
+    });
+
+    const res = await notifyRateChange(prev, quote(4055, 4063), store);
+
+    assert.equal(res.delivered, 1);
+    assert.equal(telegram.calls[0].path, '/relay');
+    assert.equal(telegram.calls[0].body.disable_notification, false);
+  });
+
+  it('uses the quote time in Cambodia timezone in alert messages', () => {
+    const text = renderAlertMessage({
+      prev,
+      quote: { ...quote(4055, 4063), fetchedAt: '2026-12-25T10:04:12.000Z' },
+    });
+
+    assert.match(text, /17:04:12/);
+    assert.doesNotMatch(text, /10:04:12/);
   });
 
   it('retries a Telegram 429 (retry_after) and still delivers', async () => {

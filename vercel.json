@@ -1,8 +1,10 @@
 {
-  "crons": [
-    {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "wing-rate-update": {
+      "schedule": "*/15 * * * *",
       "path": "/api/cron/update-rate",
-      "schedule": "0 0 * * *"
+      "requestMethod": "GET"
     }
-  ]
+  }
 }

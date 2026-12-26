@@ -168,6 +168,7 @@ bash scripts/update-rates.sh    # every 10 sec by default (override RATE_UPDATE_
 | `TELEGRAM_SEND_BUDGET_MS` | Optional — wall-clock ceiling for one send including backoff, default `20000`. Retries stop before exceeding it, so delivery can never outlive the function |
 | `TELEGRAM_RETRY_AFTER_MAX_MS` | Optional — cap on Telegram's `retry_after` pause, default `8000` |
 | `TELEGRAM_FILE_TIMEOUT_MS` | Optional — timeout for uploading/downloading a file, default `60000` |
+| `ALERT_TIME_ZONE` | Optional — IANA timezone used in alert text, default `Asia/Phnom_Penh` (Cambodia) |
 
 > **Telegram alerts work with any storage backend.** Alert settings and bot
 > subscriptions are read/written through the same storage layer as the price
@@ -180,7 +181,9 @@ bash scripts/update-rates.sh    # every 10 sec by default (override RATE_UPDATE_
 > **Alerts fire only when the price actually moves** — a notification is sent
 > when the Wing Bank buy **or** sell rate changes (up or down), never on the
 > same price twice and never on the very first tick (there is no previous
-> price to compare). **Custom messages**: in the bell menu you can replace the
+> price to compare). Alerts are sent with notification sound enabled, and their
+timestamps use Cambodia time by default (configurable with `ALERT_TIME_ZONE`).
+**Custom messages**: in the bell menu you can replace the
 > default layout with your own text (max 1200 chars) using the codes
 > `{bid}` `{ask}` `{diff}` `{arrow}` `{time}` `{link}` — leave it blank for the
 > standard message, and use *Send Test Alert* to preview exactly what you'll receive.
@@ -195,7 +198,7 @@ The project is tuned to deploy small and cold-start fast:
 - 🗜 **Optimized PWA icons** — 1 MB → **5 KB** (192px) and 117 KB → **6 KB** (512px), cutting ~1.1 MB from the deploy artifact
 - 🐘 **Serverless-safe Postgres** — one cached pool (`max: 3`) reused across warm invocations, auto-TLS for Neon/Supabase, works with `POSTGRES_URL` **or** `DATABASE_URL`
 - 🧹 **No `@vercel/postgres` / `telegraf` in the bundle** — the DB client uses plain `pg`, Telegram uses `fetch`
-- ⏰ **Hobby-safe cron** — `vercel.json` ships a **daily** schedule (`0 0 * * *`) so free Hobby deployments stay deployable: Vercel rejects a cron scheduled more often than daily on that plan. For minute-level alerts use an external scheduler (below), or Pro + `* * * * *`
+- ⏰ **Hobby-safe automatic checks** — `vercel.json` uses Vercel Schedules every **15 minutes** (`*/15 * * * *`), the fastest built-in cadence available on Hobby. Vercel may start a run within its 15-minute jitter window; for minute-level alerts use an external scheduler (below), or Pro
 - 🔁 **Retried alert delivery** — Telegram 429 rate limits, 5xx and network errors are retried with backoff (honouring Telegram's `retry_after`), so a transient blip no longer costs you that price change for good
 
 ### Steps
@@ -222,12 +225,12 @@ fetches the quote, saves it to the database, and sends matching Telegram alerts
 when a price move is detected. Telegram's webhook handles bot commands — it
 **does not** poll Wing Bank or replace the scheduler.
 
-#### Option A — Vercel Hobby + an external scheduler (recommended for Hobby)
+#### Option A — Vercel Hobby + an external scheduler (recommended for minute-level alerts)
 
-Leave `vercel.json` on its included **daily** schedule (`0 0 * * *`). Vercel
-Hobby rejects schedules more frequent than once a day, so changing it to
-`* * * * *` on Hobby makes the deployment fail. Use an external HTTP scheduler
-such as [cron-job.org](https://cron-job.org/) for minute-level checks instead:
+The included **15-minute Vercel Schedule** stays active as a fallback. Vercel
+Hobby cannot use a one-minute legacy cron: expressions such as `* * * * *` make
+that deployment fail. For near-real-time checks, use an external HTTP scheduler
+such as [cron-job.org](https://cron-job.org/) instead:
 
 1. In Vercel → **Settings → Environment Variables**, set these for
    **Production**, then **redeploy**:
@@ -279,39 +282,48 @@ such as [cron-job.org](https://cron-job.org/) for minute-level checks instead:
    should report `notified` greater than zero. HTTP 401 means the scheduler's
    header does not match the deployed `CRON_SECRET`. Also inspect `failed`,
    `alertErrors`, and `warnings`: HTTP 200 alone does not prove alert delivery.
-5. Close the dashboard and confirm the scheduler's execution history keeps
-   showing successful requests. The daily Vercel cron can remain as a fallback;
-   it is not sufficient for minute-level monitoring on its own.
+5. Close the dashboard and confirm the external scheduler's execution history
+   keeps showing successful requests. The included 15-minute Vercel Schedule
+   remains as a fallback; it is not sufficient for minute-level monitoring on
+   its own.
 
 **Expected behavior:** checks continue unattended around the clock, with alerts
-on detected changes, not a message every minute. Detection is normally within
-about one polling interval plus request/delivery time, not guaranteed instant.
-Scheduler outages, database or Telegram failures, function limits and plan
-quotas can delay or prevent delivery. One-minute polling is roughly **1,440
+on detected changes, not a message every minute. With the external job, detection
+is normally within about one minute plus request/delivery time, not guaranteed
+instant. Scheduler outages, database or Telegram failures, function limits and
+plan quotas can delay or prevent delivery. One-minute polling is roughly **1,440
 invocations/day**; monitor Vercel and database usage and the scheduler's limits.
 Do not use an infinite loop, `setInterval`, or a browser keep-alive tab to run
 background work on Vercel. GitHub Actions schedules are not a one-minute
 alternative: their minimum interval is five minutes and runs can be delayed.
 
-#### Option B — Vercel Pro Cron
+The included Hobby-compatible schedule checks every 15 minutes by cron
+expression, but Vercel can start each run anywhere in its 15-minute jitter
+window. It is much better than a once-daily check, but it is not an instant
+price-change push.
 
-With a plan that supports minute-level cron, use the same database, bot,
+#### Option B — Vercel Pro Schedules
+
+With a plan that supports minute-level schedules, use the same database, bot,
 subscription and secret setup above, then change `vercel.json` to:
 
 ```json
 {
-  "crons": [
-    {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "wing-rate-update": {
+      "schedule": "* * * * *",
       "path": "/api/cron/update-rate",
-      "schedule": "* * * * *"
+      "requestMethod": "GET",
+      "jitter": 1
     }
-  ]
+  }
 }
 ```
 
-Redeploy to **Production**. Vercel Cron sends
+Redeploy to **Production**. Vercel sends
 `Authorization: Bearer <CRON_SECRET>` automatically when that environment
-variable is set. Check cron executions in Vercel and disable the external
+variable is set. Check schedule executions in Vercel and disable the external
 minute scheduler if you were using one. No continuously running bot process
 is needed with either option.
 
